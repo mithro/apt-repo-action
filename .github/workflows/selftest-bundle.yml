@@ -21,7 +21,8 @@ permissions:
 
 jobs:
   bundle-into-raspbian:
-    # armhf, the Raspbian root included, runs natively on the arm runners.
+    # armhf, the Raspbian root included, runs natively on those arm runners
+    # that can run 32-bit ARM code.
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v5

@@ -138,7 +138,7 @@ jobs:
   build-deb-arch:
     # Architecture-dependent builds: the Raspbian suites (an ARMv6 root
     # bootstrapped from archive.raspbian.org), Debian armhf, and arch-all:
-    # false. On the arm64 runner armhf runs natively, with no QEMU at all.
+    # false. On an arm64 runner that can run 32-bit ARM code there is no QEMU.
     # Each is installed and run in a clean container of the image it was
     # built in; --cpu-arch tells an ARMv6 (Raspbian) build from an ARMv7 one.
     name: build-deb-arch (${{ matrix.suite }} ${{ matrix.arch }}${{ matrix.arch-all == 'false' && ' -B' || '' }})
@@ -193,14 +193,22 @@ jobs:
           echo "want:  $want"
           test "$got" = "$want"
 
-      - name: No QEMU on the arm64 runner
+      # Some of GitHub's arm64 runners can't run 32-bit ARM code. There, and
+      # only there, the build must emulate it. The CPU says which one this is.
+      - name: QEMU on the arm64 runner only if it can't run armhf itself
         if: runner.arch == 'ARM64'
         run: |
+          set -eu
+          modes=$(lscpu | sed -n 's/^CPU op-mode(s): *//p')
+          echo "CPU op-modes: $modes"
           ls /proc/sys/fs/binfmt_misc/
-          if compgen -G '/proc/sys/fs/binfmt_misc/qemu-arm*'; then
-            echo "::error::armhf was emulated, although this runner runs it natively"
-            exit 1
-          fi
+          if compgen -G '/proc/sys/fs/binfmt_misc/qemu-arm*'; then emulated=true; else emulated=false; fi
+          case "$modes/$emulated" in
+            "32-bit, 64-bit/false"|"64-bit/true") ;;
+            "32-bit, 64-bit/true") echo "::error::armhf was emulated, although this runner runs it natively"; exit 1 ;;
+            "64-bit/false") echo "::error::armhf was built without QEMU on a runner that can't run it"; exit 1 ;;
+            *) echo "::error::lscpu says '$modes'; expected '64-bit' or '32-bit, 64-bit'"; exit 1 ;;
+          esac
 
       # build-deb/raspbian/README.md, "What the override covers": the Sequoia
       # policy override is in the Raspbian trixie and forky roots, differs
@@ -647,8 +655,8 @@ jobs:
     # Raspbian's ARMv6 rustc (trixie's 1.85, forky's) hangs under the arm64
     # kernel's CP15 barrier emulation, so build-deb runs the barriers in
     # hardware (abi.cp15_barrier = 2) on an arm64 runner. Here cargo builds
-    # a small crate in each Raspbian suite, natively on the arm runner, in
-    # the image build-deb prepared, with a timeout well under a hang.
+    # a small crate in each Raspbian suite, natively where the arm runner
+    # can run 32-bit ARM code (only there is the hang possible), in the image build-deb prepared, with a timeout well under a hang.
     name: build-deb-raspbian-rust (${{ matrix.suite }})
     runs-on: ubuntu-24.04-arm
     strategy:
