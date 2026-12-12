@@ -170,8 +170,8 @@ what a repository gets by default.
 
    Done, except lintian: `.github/workflows/build-deb.yml` plans the matrix
    from the declaration (`scripts/build-matrix.py`), builds the Raspbian
-   suites in an ARMv6 root (`build-deb/raspbian/`), runs armhf natively on
-   the arm64 runners, keeps large `-dbgsym` out of apt, and install-tests
+   suites in an ARMv6 root (`build-deb/raspbian/`), runs armhf on the arm64
+   runners (natively where they can), keeps large `-dbgsym` out of apt, and install-tests
    each suite.
 3. **`publish-apt.yml` enforces what can only be checked at publish time:**
    - refuses to publish from a pull request or any ref but the default
@@ -306,9 +306,10 @@ architecture-dependent repository. Measured on 2026-09-27 with
 | riscv64 (trixie, forky, sid) | ubuntu-24.04, QEMU | 231–258 s |
 | install test, per suite | native | 13–22 s |
 
-Only riscv64 is emulated now: GitHub's arm64 runners (Neoverse-N2) run
-armhf and Raspbian natively, and bootstrapping a Raspbian root takes about
-23 s there against about 140 s under QEMU on x86. riscv64 costs about
+When this was measured, only riscv64 was emulated: GitHub's arm64 runners
+(Neoverse-N2) ran armhf and Raspbian natively, and bootstrapping a Raspbian
+root took about 23 s there against about 140 s under QEMU on x86. In December
+2026 some of them (Neoverse-V3) can't, and emulate both. riscv64 costs about
 four minutes on a trivial package, and much more on a large one, so it
 sets the wall-clock time. fpgas-online runs one job at a time. PR
 previews for riscv64 may need to be limited on large repositories; that

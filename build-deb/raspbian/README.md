@@ -110,8 +110,8 @@ under the default policy, exit 0 under the override.
 
 Raspbian is built for ARMv6, which has no `dmb` instruction, so its code
 issues memory barriers as the CP15 operation `mcr p15, 0, rX, c7, c10, 5`.
-build-deb runs armhf natively on the `ubuntu-24.04-arm` runners, and their
-arm64 kernel traps and emulates those instructions by default
+Where an `ubuntu-24.04-arm` runner can run 32-bit ARM code, build-deb runs
+armhf natively, and the arm64 kernel traps and emulates those instructions by default
 (`abi.cp15_barrier = 1`). Under that emulation Raspbian trixie's rustc
 (1.85.0+dfsg3-1+rpi1) and forky's never finish: on 2026-09-29 a hello world
 spun in rustc's codegen coordinator for as long as it was left, while the

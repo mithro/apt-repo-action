@@ -138,7 +138,7 @@ jobs:
   build-deb-arch:
     # Architecture-dependent builds: the Raspbian suites (an ARMv6 root
     # bootstrapped from archive.raspbian.org), Debian armhf, and arch-all:
-    # false. On most arm64 runners armhf runs natively, with no QEMU at all.
+    # false. On an arm64 runner that can run 32-bit ARM code there is no QEMU.
     # Each is installed and run in a clean container of the image it was
     # built in; --cpu-arch tells an ARMv6 (Raspbian) build from an ARMv7 one.
     name: build-deb-arch (${{ matrix.suite }} ${{ matrix.arch }}${{ matrix.arch-all == 'false' && ' -B' || '' }})
@@ -655,8 +655,8 @@ jobs:
     # Raspbian's ARMv6 rustc (trixie's 1.85, forky's) hangs under the arm64
     # kernel's CP15 barrier emulation, so build-deb runs the barriers in
     # hardware (abi.cp15_barrier = 2) on an arm64 runner. Here cargo builds
-    # a small crate in each Raspbian suite, natively on the arm runner, in
-    # the image build-deb prepared, with a timeout well under a hang.
+    # a small crate in each Raspbian suite, natively where the arm runner
+    # can run 32-bit ARM code (only there is the hang possible), in the image build-deb prepared, with a timeout well under a hang.
     name: build-deb-raspbian-rust (${{ matrix.suite }})
     runs-on: ubuntu-24.04-arm
     strategy:

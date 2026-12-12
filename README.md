@@ -91,7 +91,8 @@ A `test` job goes before `build-deb`, which then takes `needs: test`.
 `build-deb.yml` plans the builds from the repository's declaration
 (`suites`, `architectures`; see
 [The declaration](docs/packaging.md#the-declaration)), runs each suite and
-architecture on the right runner (armhf natively on the arm64 runners,
+architecture on the right runner (armhf on the arm64 runners,
+natively where the machine can run 32-bit ARM and else under QEMU,
 riscv64 under QEMU, Raspbian in an ARMv6 root), builds the
 `Architecture: all` packages in exactly one job per suite, keeps `-dbgsym`
 packages over 10 MB out of apt, and install-tests each suite in a clean
