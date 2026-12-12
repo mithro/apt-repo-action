@@ -56,10 +56,20 @@ and 2.4.7).
 
 ## The private key on the runner
 
-The sign step imports `APT_GPG_PRIVATE_KEY` into a temporary `GNUPGHOME` and
-removes it, and stops its gpg-agent, from an `EXIT` trap, so a failed run does
-not leave the key behind. The key is still written to that directory
-unencrypted while the step runs; issue #3 tracks protecting it at rest.
+The key is never written to a disk. The sign step (`scripts/signing-key.sh`)
+imports `APT_GPG_PRIVATE_KEY`, which has no passphrase, into a `GNUPGHOME` in
+`/dev/shm`, and stops with an error if that is not in memory (tmpfs). It gives
+the key a random passphrase there at once, and goes on only if signing without
+that passphrase fails. An `EXIT` trap removes the directory and stops its
+gpg-agent.
+
+A step that is killed leaves the directory behind. What is in it is encrypted,
+and the passphrase is gone: it existed only in the step's shell, is masked in
+the log, and reaches gpg through a pipe, never on a command line.
+
+Two limits. For a moment between the import and the passphrase the key is
+readable in memory. And a machine that is short of memory can move tmpfs to its
+swap space, so a self-hosted runner should have none, or encrypted swap.
 
 ## Testing
 

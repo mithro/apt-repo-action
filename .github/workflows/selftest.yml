@@ -1450,7 +1450,7 @@ jobs:
           done
           # The sign step must remove its gpg home on every exit path, the
           # refused keyring-name above included.
-          left=$(find /tmp "$RUNNER_TEMP" -path '*/private-keys-v1.d/*' -type f || true)
+          left=$(find /tmp /dev/shm "$RUNNER_TEMP" -path '*/private-keys-v1.d/*' -type f || true)
           if [ -n "$left" ]; then
             echo "::error::imported private key left on the runner:"
             echo "$left"

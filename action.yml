@@ -175,12 +175,10 @@ runs:
             exit 1
             ;;
         esac
-        export GNUPGHOME="$(mktemp -d)"
-        chmod 700 "$GNUPGHOME"
-        # The private key must not outlive this step on ANY exit path, failures
-        # included: a self-hosted runner keeps /tmp between jobs.
-        trap 'gpgconf --kill gpg-agent || true; rm -rf "$GNUPGHOME"' EXIT
-        printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+        # Into memory, under a passphrase only this shell knows, and removed on
+        # ANY exit path, failures included (docs/signing.md).
+        . "$GITHUB_ACTION_PATH/scripts/signing-key.sh"
+        signing_key_open
         gpg --batch --yes --export         > "$APT_ROOT/$keyring_binary"
         gpg --batch --yes --armor --export > "$APT_ROOT/$keyring_armored"
         # Later steps (verification, index page) need the resolved names. Step
@@ -189,8 +187,8 @@ runs:
         echo "armored=$keyring_armored" >> "$GITHUB_OUTPUT"
         for suite in $SUITES; do
           cd "$APT_ROOT/$suite"
-          gpg --batch --yes --armor --detach-sign --output Release.gpg Release
-          gpg --batch --yes --clearsign --output InRelease Release
+          signing_gpg --armor --detach-sign --output Release.gpg Release
+          signing_gpg --clearsign --output InRelease Release
           cd - > /dev/null
         done
 
