@@ -213,8 +213,8 @@ runs:
             platform=linux/arm/v6
             image="apt-repo-action/raspbian:$codename" ;;
         esac
-        # 64-bit ARM CPUs may also run 32-bit ARM code natively (GitHub's
-        # Neoverse-N2 arm64 runners do), or may not (AArch32 is optional), so
+        # 64-bit ARM CPUs may also run 32-bit ARM code natively (most of
+        # GitHub's arm64 runners do), or may not (some don't), so
         # try it instead of assuming either way. Pulling an armhf image
         # points its tag at armhf, and a later docker run without --platform
         # would then run armhf under QEMU without saying so. So the try uses
