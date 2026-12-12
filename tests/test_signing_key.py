@@ -5,6 +5,7 @@ form gpg might write it. The first test does the same after a plain import,
 which is what action.yml did, and must find it: else the search proves nothing.
 """
 
+import ast
 import base64
 import os
 import pathlib
@@ -22,7 +23,8 @@ ENV = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "LC_ALL": "C.UTF-8"}
 
 
 def in_memory(path):
-    return subprocess.run(["stat", "--file-system", "--format=%T", path], capture_output=True, text=True).stdout == "tmpfs\n"
+    return subprocess.run(["stat", "--file-system", "--format=%T", path], capture_output=True, text=True,
+                          env=ENV).stdout == "tmpfs\n"
 
 
 @unittest.skipUnless(shutil.which("gpg") and RAM.is_dir() and in_memory(RAM), "needs gpg and a tmpfs at /dev/shm")
@@ -100,7 +102,8 @@ class SigningKey(unittest.TestCase):
         out, _ = p.communicate(timeout=60)
         self.assertEqual(p.returncode, 0, out)
         for files in (["Release.gpg", "Release"], ["InRelease"]):
-            subprocess.run(["gpgv", "--keyring", self.public, *files], cwd=self.work, check=True, capture_output=True)
+            subprocess.run(["gpgv", "--keyring", self.public, *files], cwd=self.work, check=True, capture_output=True,
+                           env=ENV)
         home = pathlib.Path(out.split("home=")[1].split("\n")[0])
         self.assertEqual(home.parent, RAM)
         self.assertFalse(home.exists())
@@ -134,6 +137,17 @@ class SigningKey(unittest.TestCase):
         self.assertEqual(p.returncode, 0, out)
         self.assertEqual([line.split()[7] for line in out.splitlines() if line.startswith("S KEYINFO")], ["P", "P"])
 
+    def test_no_answer_about_the_protection_is_refused(self):
+        mute = self.work / "mute"
+        mute.mkdir()
+        (mute / "gpg-connect-agent").write_text("#!/bin/sh\n")
+        (mute / "gpg-connect-agent").chmod(0o755)
+        p = self.shell("echo opened", PATH=f"{mute}:{ENV['PATH']}")
+        out, _ = p.communicate(timeout=60)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertNotIn("opened", out)
+        self.assertIn("::error::the signing key is stored without a passphrase", out)
+
     def test_a_secret_without_its_primary_key(self):
         """GnuPG 2.2 can protect such a key and 2.4 can't. Either it signs, or the step stops."""
         (self.work / "Sub").write_text("Origin: test\n")
@@ -141,7 +155,8 @@ class SigningKey(unittest.TestCase):
         p = self.shell("echo opened; signing_gpg --output Sub.gpg --detach-sign Sub", GPG_PRIVATE_KEY=subkeys)
         out, _ = p.communicate(timeout=60)
         if p.returncode == 0:
-            subprocess.run(["gpgv", "--keyring", self.public, "Sub.gpg", "Sub"], cwd=self.work, check=True, capture_output=True)
+            subprocess.run(["gpgv", "--keyring", self.public, "Sub.gpg", "Sub"], cwd=self.work, check=True,
+                           capture_output=True, env=ENV)
         else:
             self.assertNotIn("opened", out)
             self.assertIn("::error::could not give", out)
@@ -150,6 +165,12 @@ class SigningKey(unittest.TestCase):
         """It can hold real secrets, and a failing test prints what the programs printed."""
         text = pathlib.Path(__file__).read_text()
         self.assertEqual(text.count("os." + "environ"), 2, "only ENV's PATH and this test may read it")
+        starts = [node for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Call)
+                  and ast.unparse(node.func).startswith("subprocess.")]
+        self.assertGreater(len(starts), 5)
+        for node in starts:
+            given = [ast.unparse(k.value) for k in node.keywords if k.arg == "env"]
+            self.assertTrue(given and given[0].startswith(("ENV", "{**ENV")), f"line {node.lineno}: no env=ENV")
         with mock.patch.dict(os.environ, {"SIGNING_KEY_CANARY": "do-not-pass-on"}):
             out, _ = self.shell("env").communicate(timeout=60)
         self.assertIn("GNUPGHOME=", out)

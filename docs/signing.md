@@ -69,7 +69,13 @@ A step that is killed runs no trap and leaves `/dev/shm/signing-key.*` and a
 gpg-agent behind. The key in there is encrypted and its passphrase is gone,
 except if the step was killed in the second or so between the import and the
 passphrase: then it is readable. So on a self-hosted runner, after a killed
-publish, stop that gpg-agent and delete the directory, or restart the machine.
+publish, restart the machine, or stop that gpg-agent and then delete the
+directory, in this order:
+
+```console
+$ GNUPGHOME=/dev/shm/signing-key.XXXXXXXX gpgconf --kill gpg-agent
+$ rm -rf /dev/shm/signing-key.XXXXXXXX
+```
 
 Other limits on a self-hosted runner:
 
