@@ -56,10 +56,37 @@ and 2.4.7).
 
 ## The private key on the runner
 
-The sign step imports `APT_GPG_PRIVATE_KEY` into a temporary `GNUPGHOME` and
-removes it, and stops its gpg-agent, from an `EXIT` trap, so a failed run does
-not leave the key behind. The key is still written to that directory
-unencrypted while the step runs; issue #3 tracks protecting it at rest.
+The key is never written to a disk. The sign step (`scripts/signing-key.sh`)
+imports `APT_GPG_PRIVATE_KEY`, which has no passphrase, into a `GNUPGHOME` in
+`/dev/shm`, and stops with an error if that is not in memory (tmpfs). It gives
+the key a random passphrase there at once, and goes on only if gpg-agent says
+that every key and subkey has one. An `EXIT` trap removes the directory and
+stops its gpg-agent. The passphrase exists only in the step's shell: it is
+masked in the log, reaches gpg through a pipe, never on a command line, and
+gpg-agent is told not to keep it.
+
+A step that is killed runs no trap and leaves `/dev/shm/signing-key.*` and a
+gpg-agent behind. The key in there is encrypted and its passphrase is gone,
+except if the step was killed in the second or so between the import and the
+passphrase: then it is readable. So on a self-hosted runner, after a killed
+publish, restart the machine, or stop that gpg-agent and then delete the
+directory, in this order:
+
+```console
+$ GNUPGHOME=/dev/shm/signing-key.XXXXXXXX gpgconf --kill gpg-agent
+$ rm -rf /dev/shm/signing-key.XXXXXXXX
+```
+
+Other limits on a self-hosted runner:
+
+- A machine that is short of memory can move tmpfs to its swap space: use no
+  swap, or encrypted swap.
+- The secret is in the step's environment, as every secret passed to a step is.
+  While the step runs, root and other processes of the same user can read it.
+
+The secret must hold the primary secret key. GnuPG 2.4, which GitHub's runners
+have, can't give a passphrase to a key exported with `--export-secret-subkeys`,
+and the step then stops with an error that says so.
 
 ## Testing
 
