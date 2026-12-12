@@ -16,6 +16,8 @@ import unittest
 
 SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "scripts/signing-key.sh"
 RAM = pathlib.Path("/dev/shm")
+# Not the caller's environment: it can hold secrets, and a failing test prints.
+ENV = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "LC_ALL": "C.UTF-8"}
 
 
 def in_memory(path):
@@ -33,7 +35,7 @@ class SigningKey(unittest.TestCase):
         cls.addClassCleanup(cls.stop_agent, cls.home)
         cls.gpg("--passphrase", "", "--quick-gen-key", "signing-key test <test@invalid>", "rsa3072", "sign", "never")
         colons = cls.gpg("--list-keys", "--with-colons").stdout.decode().splitlines()
-        fingerprint = next(line.split(":")[9] for line in colons if line.startswith("fpr:"))
+        cls.fingerprint = fingerprint = next(line.split(":")[9] for line in colons if line.startswith("fpr:"))
         cls.gpg("--passphrase", "", "--quick-add-key", fingerprint, "ed25519", "sign", "never")  # a subkey signs, too
         cls.armoured = cls.gpg("--armor", "--export-secret-keys").stdout.decode()
         secret, public = cls.gpg("--export-secret-keys").stdout, cls.gpg("--export").stdout
@@ -46,11 +48,11 @@ class SigningKey(unittest.TestCase):
     @classmethod
     def gpg(cls, *arguments, home=None):
         return subprocess.run(["gpg", "--batch", *arguments], check=True, capture_output=True,
-                              env={**os.environ, "GNUPGHOME": str(home or cls.home)})
+                              env={**ENV, "GNUPGHOME": str(home or cls.home)})
 
     @staticmethod
     def stop_agent(home):
-        subprocess.run(["gpgconf", "--kill", "gpg-agent"], check=True, env={**os.environ, "GNUPGHOME": str(home)})
+        subprocess.run(["gpgconf", "--kill", "gpg-agent"], check=True, env={**ENV, "GNUPGHOME": str(home)})
 
     def readable(self, home):
         """The files under home that hold a piece of the secret part."""
@@ -67,20 +69,26 @@ class SigningKey(unittest.TestCase):
                     break
         return found
 
+    def key_home(self, name, *arguments):
+        """A new gpg home with whatever keys the arguments make or import."""
+        home = self.work / name
+        home.mkdir(mode=0o700)
+        self.addCleanup(self.stop_agent, home)
+        for a in arguments:
+            self.gpg(*a, home=home)
+        return home
+
     def shell(self, commands, **environment):
         """bash with the functions and the key, running the caller's commands once the key is open."""
         return subprocess.Popen(
-            ["bash", "-c", f'set -eu; . "{SCRIPT}"; signing_key_open; {commands}'], cwd=self.work, text=True,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            env={**os.environ, "GPG_PRIVATE_KEY": self.armoured, **environment})
+            ["bash", "-eo", "pipefail", "-c", f'set -u; . "{SCRIPT}"; signing_key_open; {commands}'],
+            cwd=self.work, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            env={**ENV, "GPG_PRIVATE_KEY": self.armoured, **environment})
 
     def test_the_search_finds_a_key_that_is_imported_as_it_comes(self):
-        home = self.work / "plain"
-        home.mkdir(mode=0o700)
         key = self.work / "key.asc"
         key.write_text(self.armoured)
-        self.addCleanup(self.stop_agent, home)
-        self.gpg("--import", str(key), home=home)
+        home = self.key_home("plain", ["--import", str(key)])
         self.assertEqual(len([name for name in self.readable(home) if name.endswith(".key")]), 2)
 
     def test_it_signs_and_leaves_nothing(self):
@@ -97,8 +105,9 @@ class SigningKey(unittest.TestCase):
         self.assertFalse(home.exists())
         self.assertIn("key=gone", out)
 
-    def test_a_killed_step_leaves_the_key_encrypted(self):
-        p = self.shell('echo "home=$GNUPGHOME"; read -r _')
+    def test_a_killed_step_leaves_a_key_that_nobody_can_use(self):
+        (self.work / "Killed").write_text("Origin: test\n")
+        p = self.shell('signing_gpg --output Killed.gpg --detach-sign Killed; echo "home=$GNUPGHOME"; read -r _')
         home = next((pathlib.Path(line[5:].strip()) for line in p.stdout if line.startswith("home=")), None)
         self.assertIsNotNone(home, "the key was not opened")
         self.addCleanup(shutil.rmtree, home)
@@ -109,21 +118,48 @@ class SigningKey(unittest.TestCase):
         p.stdout.close()
         self.assertEqual(len(list(home.glob("private-keys-v1.d/*.key"))), 2)
         self.assertEqual(self.readable(home), [])
+        # The agent still runs, and has just signed. It must not sign again.
+        left = subprocess.run(["gpg", "--batch", "--pinentry-mode", "error", "--output", home / "again", "--detach-sign",
+                               self.work / "Killed"], capture_output=True, text=True, env={**ENV, "GNUPGHOME": str(home)})
+        self.assertNotEqual(left.returncode, 0)
+        self.assertIn("signing failed", left.stderr)
+
+    def test_every_key_of_the_secret_is_protected(self):
+        home = self.key_home("two", *(["--passphrase", "", "--quick-gen-key", f"{n} <{n}@invalid>", "ed25519", "sign", "never"]
+                                      for n in ("first", "second")))
+        both = self.gpg("--armor", "--export-secret-keys", home=home).stdout.decode()
+        p = self.shell('gpg-connect-agent "keyinfo --list" /bye; echo opened', GPG_PRIVATE_KEY=both)
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, out)
+        self.assertEqual([line.split()[7] for line in out.splitlines() if line.startswith("S KEYINFO")], ["P", "P"])
+
+    def test_a_secret_without_its_primary_key(self):
+        """GnuPG 2.2 can protect such a key and 2.4 can't. Either it signs, or the step stops."""
+        (self.work / "Sub").write_text("Origin: test\n")
+        subkeys = self.gpg("--armor", "--export-secret-subkeys").stdout.decode()
+        p = self.shell("echo opened; signing_gpg --output Sub.gpg --detach-sign Sub", GPG_PRIVATE_KEY=subkeys)
+        out, _ = p.communicate(timeout=60)
+        if p.returncode == 0:
+            subprocess.run(["gpgv", "--keyring", self.public, "Sub.gpg", "Sub"], cwd=self.work, check=True, capture_output=True)
+        else:
+            self.assertNotIn("opened", out)
+            self.assertIn("::error::could not give", out)
 
     def test_the_passphrase_is_masked_and_on_no_command_line(self):
         spy = self.work / "spy"
         spy.mkdir()
-        (spy / "gpg").write_text('#!/bin/sh\necho "arguments=$*"\nenv\n')
+        (spy / "gpg").write_text('#!/bin/sh\nread -r given\necho "arguments=$*"\n'
+                                 'case "$*" in *"$given"*) echo "seen in the arguments" ;; esac\n'
+                                 'if env | grep -v ^given= | grep -q "$given"; then echo "seen in the environment"; fi\n')
         (spy / "gpg").chmod(0o755)
-        p = self.shell('echo "now=$signing_passphrase"; PATH="$PWD/spy:$PATH"; signing_gpg --version')
+        p = self.shell('echo "now=$signing_passphrase"; PATH="$PWD/spy:$PATH"; signing_gpg --version || true')
         out, _ = p.communicate(timeout=60)
         self.assertEqual(p.returncode, 0, out)
         passphrase = out.split("now=")[1].split("\n")[0]
         self.assertRegex(passphrase, "^[0-9a-f]{64}$")
         self.assertLess(out.index(f"::add-mask::{passphrase}"), out.index("now="))
-        seen_by_gpg = out.split("arguments=")[1]
-        self.assertIn("--passphrase-fd 0", seen_by_gpg)
-        self.assertNotIn(passphrase, seen_by_gpg)
+        self.assertIn("--passphrase-fd 0", out.split("arguments=")[1])
+        self.assertNotIn("seen in", out)
 
     def test_a_disk_is_refused(self):
         if in_memory(self.work):
@@ -138,10 +174,10 @@ class SigningKey(unittest.TestCase):
     def test_a_key_that_stays_unprotected_is_refused(self):
         """signing_gpg is replaced by one that changes nothing."""
         p = subprocess.run(
-            ["bash", "-c", f'set -eu; . "{SCRIPT}"; signing_gpg() {{ :; }}; signing_key_open; echo opened'],
-            capture_output=True, text=True, timeout=60, env={**os.environ, "GPG_PRIVATE_KEY": self.armoured})
+            ["bash", "-eo", "pipefail", "-c", f'. "{SCRIPT}"; signing_gpg() {{ :; }}; signing_key_open; echo opened'],
+            capture_output=True, text=True, timeout=60, env={**ENV, "GPG_PRIVATE_KEY": self.armoured})
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("stored without a passphrase", p.stdout)
+        self.assertIn("stored without a passphrase (gpg-agent says 'CC')", p.stdout)
         self.assertNotIn("opened", p.stdout)
 
 

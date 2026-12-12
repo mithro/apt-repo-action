@@ -59,17 +59,28 @@ and 2.4.7).
 The key is never written to a disk. The sign step (`scripts/signing-key.sh`)
 imports `APT_GPG_PRIVATE_KEY`, which has no passphrase, into a `GNUPGHOME` in
 `/dev/shm`, and stops with an error if that is not in memory (tmpfs). It gives
-the key a random passphrase there at once, and goes on only if signing without
-that passphrase fails. An `EXIT` trap removes the directory and stops its
-gpg-agent.
+the key a random passphrase there at once, and goes on only if gpg-agent says
+that every key and subkey has one. An `EXIT` trap removes the directory and
+stops its gpg-agent. The passphrase exists only in the step's shell: it is
+masked in the log, reaches gpg through a pipe, never on a command line, and
+gpg-agent is told not to keep it.
 
-A step that is killed leaves the directory behind. What is in it is encrypted,
-and the passphrase is gone: it existed only in the step's shell, is masked in
-the log, and reaches gpg through a pipe, never on a command line.
+A step that is killed runs no trap and leaves `/dev/shm/signing-key.*` and a
+gpg-agent behind. The key in there is encrypted and its passphrase is gone,
+except if the step was killed in the second or so between the import and the
+passphrase: then it is readable. So on a self-hosted runner, after a killed
+publish, stop that gpg-agent and delete the directory, or restart the machine.
 
-Two limits. For a moment between the import and the passphrase the key is
-readable in memory. And a machine that is short of memory can move tmpfs to its
-swap space, so a self-hosted runner should have none, or encrypted swap.
+Other limits on a self-hosted runner:
+
+- A machine that is short of memory can move tmpfs to its swap space: use no
+  swap, or encrypted swap.
+- The secret is in the step's environment, as every secret passed to a step is.
+  While the step runs, root and other processes of the same user can read it.
+
+The secret must hold the primary secret key. GnuPG 2.4, which GitHub's runners
+have, can't give a passphrase to a key exported with `--export-secret-subkeys`,
+and the step then stops with an error that says so.
 
 ## Testing
 
