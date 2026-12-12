@@ -13,6 +13,7 @@ import signal
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "scripts/signing-key.sh"
 RAM = pathlib.Path("/dev/shm")
@@ -144,6 +145,15 @@ class SigningKey(unittest.TestCase):
         else:
             self.assertNotIn("opened", out)
             self.assertIn("::error::could not give", out)
+
+    def test_no_program_gets_the_callers_environment(self):
+        """It can hold real secrets, and a failing test prints what the programs printed."""
+        text = pathlib.Path(__file__).read_text()
+        self.assertEqual(text.count("os." + "environ"), 2, "only ENV's PATH and this test may read it")
+        with mock.patch.dict(os.environ, {"SIGNING_KEY_CANARY": "do-not-pass-on"}):
+            out, _ = self.shell("env").communicate(timeout=60)
+        self.assertIn("GNUPGHOME=", out)
+        self.assertNotIn("SIGNING_KEY_CANARY", out)
 
     def test_the_passphrase_is_masked_and_on_no_command_line(self):
         spy = self.work / "spy"
