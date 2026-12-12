@@ -46,7 +46,8 @@ RASPBIAN = ["raspbian-bookworm", "raspbian-trixie", "raspbian-forky"]   # no ras
 KNOWN_SUITES = DEBIAN + RASPBIAN
 DEFAULT_ARCH = ["amd64", "i386", "arm64", "armhf", "riscv64"]
 NO_RISCV64 = {"bookworm"}   # no official riscv64 in bookworm
-# GitHub's arm64 runners run armhf natively; riscv64 is emulated either way.
+# Some of GitHub's arm64 runners run armhf natively, and build-deb emulates it
+# on the others; riscv64 is emulated either way.
 RUNNER = {"amd64": "ubuntu-24.04", "i386": "ubuntu-24.04", "arm64": "ubuntu-24.04-arm",
           "armhf": "ubuntu-24.04-arm", "riscv64": "ubuntu-24.04", "all": "ubuntu-24.04"}
 # Which job of a suite builds the Architecture: all packages, and which
