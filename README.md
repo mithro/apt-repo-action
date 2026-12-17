@@ -30,6 +30,8 @@ versions. This README covers using the workflow.
 | `scripts/check-keyrings.py` | script | Fail the publish if a keyring's format contradicts its extension |
 | `scripts/carry-over.py` | script | Keep serving a previous layout, frozen, while clients move (`legacy-paths`) |
 | `scripts/keep-history.py` | script | Keep earlier package versions from the live site, up to `size-limit-mb` |
+| `scripts/by-hash.py` | script | Serve each index file by its hash too, and carry the previous generations forward, so a CDN serving old and new files at once cannot break `apt-get update` |
+| `scripts/apt-index-check.py` | script | Wait until a repository's index files all match its Release (run before anything that runs apt against it right after a publish) |
 | `.github/workflows/sync-mirror.yml` | reusable workflow | A mirror repository's sync: copy upstream's branches and tags exactly, and start `deb.yml` when the built branch moved |
 | `scripts/sync-mirror.py` | script | `sync-mirror.yml`'s copy, driven by the declaration's `upstream` and `[mirror]` |
 | `scripts/apt-sources.py` | script | The dependency repositories a declaration's `[[depends]]` names: resolve, fetch the keys, write an apt setup for `build-deb` and install tests |

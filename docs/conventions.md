@@ -40,6 +40,8 @@ One flat repository per suite:
 <site>/<suite>/Release
 <site>/<suite>/Release.gpg
 <site>/<suite>/Packages{,.gz}
+<site>/<suite>/by-hash/SHA256/<digest>     each index file again, by its hash
+<site>/<suite>/by-hash/generations.json    which generations by-hash/ holds
 <site>/<suite>/*.deb
 ```
 
@@ -61,6 +63,21 @@ live site (`scripts/keep-history.py`): every package's previous version
 first, then the one before, dropping the oldest when space runs out. Only
 versions lower than the new build's are kept, so publishing a lower version
 on purpose still takes effect; packages the build stops producing are dropped.
+
+Each Release says `Acquire-By-Hash: yes`, and every index file it lists is
+served again as `<suite>/by-hash/<SHA256|SHA512>/<digest>` (whichever the
+Release lists). GitHub Pages caches each file for 10 minutes on its own, so
+for a while after a deploy a reader can get the new Release with the old
+Packages.gz, or the reverse, and `apt-get update` fails with "File has
+unexpected size ... Mirror sync in progress?" (fpgas-online/apt#29). With
+by-hash, apt fetches each index under the digest its Release promised, a name
+that can only hold those bytes, so a mixed cache cannot break it (apt 2.4 and
+later read by-hash in a flat repository; `tests/by-hash-apt-check.sh`). A
+deploy replaces the whole site, so `scripts/by-hash.py` carries the previous
+generations' by-hash files forward from the live site, `by-hash-generations`
+in all (default 3, the new one included), so a reader holding an earlier
+Release still finds its index. They cost the index files' size once per
+generation and hash type, counted in `size-limit-mb`.
 
 ## One setup
 
