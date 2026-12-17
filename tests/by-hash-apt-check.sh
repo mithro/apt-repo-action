@@ -89,7 +89,7 @@ echo "apt $(dpkg-query -W -f '${Version}' apt) on $(. /etc/os-release; echo "$PR
 publish "$work/gen1" 1.0 yes
 serve "$work/gen1"
 publish "$work/gen2" 2.0 yes http://127.0.0.1:8000
-[ -n "$(ls "$work/gen2/bookworm/by-hash/SHA256")" ] || fail "no by-hash copies"
+[ -n "$(ls "$work/gen2/bookworm/by-hash/SHA512")" ] || fail "no by-hash copies under SHA512"
 
 # 1. The new Release, with the old Packages.gz still at the plain name.
 mixed=$work/mixed-new-release
