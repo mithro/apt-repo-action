@@ -53,6 +53,14 @@ inputs:
       base_url; defaults to https://<owner>.github.io/<repo>.
     required: false
     default: ""
+  by-hash-generations:
+    description: >-
+      How many generations of each suite's index files stay reachable under
+      <suite>/by-hash/ (the new one included), so a reader holding an earlier
+      Release from a cache still finds the files it names. Needs site-url (or
+      the default Pages URL) to fetch the earlier ones; see scripts/by-hash.py.
+    required: false
+    default: "3"
   intro-html:
     description: >-
       Path to an HTML fragment describing the packages, placed under the
@@ -130,10 +138,29 @@ runs:
               echo "Architectures: $arches"
               echo "Components: main"
               echo "Description: $desc ($suite)"
+              # Each index is also served under its hash (the next step), so a
+              # reader never gets an index that does not match its Release
+              # from a cache mid-deploy (scripts/by-hash.py).
+              echo "Acquire-By-Hash: yes"
             } > Release
             apt-ftparchive release . >> Release
           )
         done
+
+    - name: Serve the index files by hash, and keep earlier generations reachable
+      shell: bash
+      env:
+        APT_ROOT: ${{ inputs.apt-root }}
+        SUITES: ${{ inputs.suites }}
+        SITE_URL: ${{ inputs.site-url }}
+        GENERATIONS: ${{ inputs.by-hash-generations }}
+      run: |
+        set -eu
+        site="${SITE_URL:-https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}}"
+        python3 "$GITHUB_ACTION_PATH/scripts/by-hash.py" carry --site "$site" \
+          --apt-root "$APT_ROOT" --suites "$SUITES" --generations "$GENERATIONS"
+        python3 "$GITHUB_ACTION_PATH/scripts/by-hash.py" make \
+          --apt-root "$APT_ROOT" --suites "$SUITES" --generations "$GENERATIONS"
 
     - name: Sign the repository
       id: sign

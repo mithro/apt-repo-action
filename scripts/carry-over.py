@@ -49,13 +49,13 @@ def fetch(url: str) -> bytes | None:
         raise
 
 
-def sha256_section(release: str) -> dict[str, tuple[str, int]]:
-    """{path: (sha256, size)} from a Release file's SHA256 section."""
+def sha256_section(release: str, kind: str = "SHA256") -> dict[str, tuple[str, int]]:
+    """{path: (digest, size)} from one hash section of a Release file (SHA256 by default)."""
     files: dict[str, tuple[str, int]] = {}
     in_section = False
     for line in release.splitlines():
         if not line.startswith(" "):
-            in_section = line.startswith("SHA256:")
+            in_section = line == f"{kind}:"
             continue
         if in_section:
             digest, size, name = line.split()
@@ -101,6 +101,8 @@ class Copier:
             if data is not None:
                 self.put(f"{path}/{name}", data)
         debs: dict[str, int] = {}
+        by_hash = re.search(r"^Acquire-By-Hash: yes$", release.decode(), re.M) is not None
+        sha512 = sha256_section(release.decode(), "SHA512")
         for name, (digest, size) in sha256_section(release.decode()).items():
             if name in SIGNATURE_FILES:
                 # apt-ftparchive run inside a flat repository lists the
@@ -112,6 +114,11 @@ class Copier:
             if hashlib.sha256(data).hexdigest() != digest or len(data) != size:
                 raise SystemExit(f"{path}/{name}: does not match its Release (site mid-deploy?)")
             self.put(f"{path}/{name}", data)
+            if by_hash:
+                # The copy apt reads when the Release asks for by-hash: under
+                # the strongest hash listed (scripts/by-hash.py).
+                kind, strong = ("SHA512", sha512[name][0]) if name in sha512 else ("SHA256", digest)
+                self.put(f"{path}/{posixpath.dirname(name) or '.'}/by-hash/{kind}/{strong}", data)
             base = posixpath.basename(name)
             if base == "Packages.gz":
                 data = gzip.decompress(data)
