@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import pathlib
 import sys
@@ -59,6 +60,11 @@ MANIFEST = "by-hash/generations.json"
 DEFAULT_GENERATIONS = 3
 
 
+def is_digest(kind: str, value: object) -> bool:
+    return isinstance(value, str) and len(value) == DIGEST[kind]().digest_size * 2 and \
+        all(c in "0123456789abcdef" for c in value)
+
+
 def sections(release: str) -> dict[str, dict[str, tuple[str, int]]]:
     """{hash type: {file name: (digest, size)}} for each SHA256/SHA512 section of a Release."""
     out: dict[str, dict[str, tuple[str, int]]] = {}
@@ -73,6 +79,8 @@ def sections(release: str) -> dict[str, dict[str, tuple[str, int]]]:
             if len(parts) != 3:
                 raise ValueError(f"malformed {kind} line in Release: {line!r}")
             digest, size, name = parts
+            if not is_digest(kind, digest):
+                raise ValueError(f"malformed {kind} digest in Release: {digest!r}")
             if name not in NOT_INDEXES:
                 out.setdefault(kind, {})[name] = (digest, int(size))
     return out
@@ -103,6 +111,11 @@ def copies(files: dict) -> list[tuple[str, str]]:
             for entry in files.values()]
 
 
+def warn(message: str) -> None:
+    """A GitHub warning annotation. On stderr, so `measure`'s stdout is only its number."""
+    print(f"::warning::{message}", file=sys.stderr, flush=True)
+
+
 def fetch(url: str) -> bytes | None:
     req = urllib.request.Request(url, headers={"Cache-Control": "no-cache",
                                                "User-Agent": "apt-repo-action by-hash"})
@@ -111,10 +124,12 @@ def fetch(url: str) -> bytes | None:
             return r.read()
     except urllib.error.HTTPError as e:
         if e.code != 404:
-            print(f"::warning::{url}: HTTP {e.code}")
+            warn(f"{url}: HTTP {e.code}")
         return None
-    except (urllib.error.URLError, TimeoutError) as e:
-        print(f"::warning::{url}: {e}")
+    except (OSError, http.client.HTTPException) as e:
+        # URLError and timeouts are OSErrors; a reset or short read mid-body is
+        # an OSError or an HTTPException. Carrying is best effort: never fail.
+        warn(f"{url}: {e!r}")
         return None
 
 
@@ -147,19 +162,42 @@ def live_generations(site: str, suite: str) -> list[dict]:
     try:
         gens = [generation(release.decode())]
     except ValueError as e:
-        print(f"::warning::{suite}: the live Release cannot be read ({e}); carrying nothing")
+        warn(f"{suite}: the live Release cannot be read ({e}); carrying nothing")
         return []
     manifest = fetch(f"{site}/{suite}/{MANIFEST}")
     if manifest is not None:
         try:
             listed = json.loads(manifest)["generations"]
+            if not isinstance(listed, list):
+                raise TypeError(f"generations is a {type(listed).__name__}, not a list")
         except (ValueError, KeyError, TypeError) as e:
-            print(f"::warning::{suite}: the live {MANIFEST} cannot be read ({e}); carrying only its Release")
+            warn(f"{suite}: the live {MANIFEST} cannot be read ({e}); carrying only its Release")
             listed = []
-        for files in listed:
-            if files != gens[0] and files not in gens:
+        for i, files in enumerate(listed):
+            problem = invalid(files)
+            if problem:
+                warn(f"{suite}: generation {i} in the live {MANIFEST} is skipped: {problem}")
+            elif files not in gens:
                 gens.append(files)
     return gens
+
+
+def invalid(files: object) -> str | None:
+    """Why a generation read from a live manifest cannot be carried, or None if it can."""
+    if not isinstance(files, dict) or not files:
+        return "not a non-empty object"
+    for name, entry in files.items():
+        if not isinstance(name, str) or not name:
+            return f"bad file name {name!r}"
+        if not isinstance(entry, dict) or not isinstance(entry.get("size"), int):
+            return f"{name}: no size"
+        for kind in KINDS:
+            # The digest becomes a file path under by-hash/: only hex of the right length.
+            if kind in entry and not is_digest(kind, entry[kind]):
+                return f"{name}: bad {kind}"
+        if "SHA256" not in entry:
+            return f"{name}: no SHA256"
+    return None
 
 
 def carry(site: str, apt_root: pathlib.Path, suites: list[str], generations: int) -> None:
@@ -178,13 +216,13 @@ def carry(site: str, apt_root: pathlib.Path, suites: list[str], generations: int
                     if data is not None and len(data) == entry["size"] and \
                             hashlib.sha256(data).hexdigest() == entry["SHA256"]:
                         return data
-                print(f"::warning::{suite}/{name} ({entry['SHA256'][:12]}): not on the live site "
-                      f"as its Release says; that generation's copy is not carried")
+                warn(f"{suite}/{name} ({entry['SHA256'][:12]}): not on the live site "
+                     f"as its Release says; that generation's copy is not carried")
                 return None
             try:
                 total += write_copies(suite_dir, files, data_of)
             except ValueError as e:
-                print(f"::warning::{suite}: {e}; not carried")
+                warn(f"{suite}: {e}; not carried")
                 continue
             if all((suite_dir / path).exists() for path, _ in copies(files)):
                 kept.append(files)

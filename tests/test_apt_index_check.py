@@ -112,6 +112,22 @@ class Check(unittest.TestCase):
         self.use(files)
         self.assertEqual(self.run_check("--timeout", "0")[0], 0)
 
+    def test_a_server_error_is_retried_not_fatal(self):
+        self.use(site(), site())
+        calls = {"n": 0}
+        inner = aic.fetch
+
+        def flaky(url):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise aic.urllib.error.HTTPError(url, 503, "busy", None, None)
+            return inner(url)
+        aic.fetch = flaky
+        rc, out = self.run_check("--interval", "1", "--timeout", "60")
+        self.assertEqual(rc, 0)
+        self.assertIn("503", out)
+        self.assertIn("consistent (try 2)", out)
+
     def test_a_missing_suite_fails(self):
         self.use({})
         rc, out = self.run_check("--timeout", "0")

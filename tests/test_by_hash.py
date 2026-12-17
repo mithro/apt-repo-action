@@ -85,7 +85,7 @@ class Base(unittest.TestCase):
 
     def publish(self, version, generations=3, kinds=("MD5Sum", "SHA1", "SHA256", "SHA512")):
         root = self.build(version, kinds)
-        with contextlib.redirect_stdout(self.out):
+        with contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(self.out):
             bh.carry(SITE, root, ["bookworm"], generations)
             bh.make(root, ["bookworm"], generations)
         self.site.deploy(root)
@@ -205,7 +205,75 @@ class Generations(Base):
         self.assertTrue(self.reachable("1"))
 
 
+class BadManifests(Base):
+    """Whatever the live manifest holds, carry skips what it cannot use and never fails."""
+
+    def manifest(self, value):
+        self.publish("1")
+        self.publish("2")
+        self.site.files["bookworm/" + bh.MANIFEST] = json.dumps(value).encode()
+        self.publish("3")
+
+    def test_generations_that_is_not_a_list(self):
+        self.manifest({"generations": 5})
+        self.assertEqual([self.reachable(v) for v in ("1", "2", "3")], [False, True, True])
+        self.assertIn("not a list", self.out.getvalue())
+
+    def test_entries_without_hashes_or_sizes_are_skipped(self):
+        good = bh.generation(release_for(index("1")))
+        self.manifest({"generations": [{"Packages": {"size": 1}}, {"Packages": {"SHA256": "ab"}}, [], "x", good]})
+        out = self.out.getvalue()
+        self.assertIn("no SHA256", out)
+        self.assertIn("no size", out)
+        self.assertIn("not a non-empty object", out)
+        self.assertTrue(self.reachable("1"))  # the good generation after them is still carried
+
+    def test_a_digest_that_is_not_hex_is_never_used_as_a_path(self):
+        evil = bh.generation(release_for(index("1")))
+        evil["Packages"]["SHA512"] = "../../../escaped"
+        self.manifest({"generations": [evil]})
+        self.assertIn("bad SHA512", self.out.getvalue())
+        self.assertFalse(any(p.name == "escaped" for p in self.tmp.rglob("*")))
+
+    def test_a_release_with_a_bad_digest_is_not_read(self):
+        with self.assertRaises(ValueError):
+            bh.sections("SHA256:\n ../x 1 Packages\n")
+
+
+class Transport(Base):
+    def test_a_reset_or_short_read_is_a_warning_not_a_failure(self):
+        import http.client
+        bh.fetch = self._fetch
+        for error in (ConnectionResetError("reset"), http.client.IncompleteRead(b"x", 5), TimeoutError("slow")):
+            def opener(*a, error=error, **k):
+                raise error
+            saved = bh.urllib.request.urlopen
+            bh.urllib.request.urlopen = opener
+            try:
+                with contextlib.redirect_stderr(self.out):
+                    self.assertIsNone(bh.fetch("https://example.invalid/x"))
+            finally:
+                bh.urllib.request.urlopen = saved
+        self.assertEqual(self.out.getvalue().count("::warning::"), 3)
+
+
 class Measure(Base):
+    def test_an_unreachable_site_prints_only_a_number(self):
+        # publish-apt.yml adds measure's stdout to an integer: warnings must not reach it.
+        self.site.fetch = None
+        bh.fetch = self._fetch
+        saved = bh.urllib.request.urlopen
+
+        def opener(*a, **k):
+            raise bh.urllib.error.URLError("no route")
+        bh.urllib.request.urlopen = opener
+        self.addCleanup(setattr, bh.urllib.request, "urlopen", saved)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            bh.main(["measure", "--site", "https://unreachable.invalid", "--suites", "bookworm trixie"])
+        self.assertEqual(out.getvalue(), "0\n")
+        self.assertIn("::warning::", err.getvalue())
+
     def test_counts_each_copy_times_the_generations(self):
         self.publish("1")
         files = index("1")

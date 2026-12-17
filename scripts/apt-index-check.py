@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import re
 import sys
 import time
@@ -111,7 +112,13 @@ def main(argv: list[str]) -> int:
     attempt = 0
     while True:
         attempt += 1
-        found = [p for suite in args.suites for p in problems(base, suite)]
+        found = []
+        for suite in args.suites:
+            try:
+                found += problems(base, suite)
+            except (OSError, http.client.HTTPException) as e:
+                # A server error, reset or timeout is the kind of trouble to wait out.
+                found.append(f"{suite}: {e!r}")
         if not found:
             print(f"{base}: {' '.join(args.suites)} consistent (try {attempt})")
             return 0
