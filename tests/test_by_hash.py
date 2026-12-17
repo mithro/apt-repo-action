@@ -95,9 +95,8 @@ class Base(unittest.TestCase):
         """Would a reader holding version's Release get every index it names, by hash, from the live site?"""
         files = index(version)
         for name, data in files.items():
-            for kind, algo in (("SHA256", hashlib.sha256), ("SHA512", hashlib.sha512)):
-                if self.site.files.get(f"bookworm/by-hash/{kind}/{algo(data).hexdigest()}") != data:
-                    return False
+            if self.site.files.get(f"bookworm/by-hash/SHA512/{hashlib.sha512(data).hexdigest()}") != data:
+                return False
         return True
 
 
@@ -116,20 +115,21 @@ class Sections(unittest.TestCase):
 
 
 class Make(Base):
-    def test_writes_a_copy_per_hash_type_and_names_the_generation(self):
+    def test_writes_one_copy_under_the_strongest_hash_and_names_the_generation(self):
         root = self.build("1")
         with contextlib.redirect_stdout(self.out):
             bh.make(root, ["bookworm"], 3)
         suite = root / "bookworm"
         for name, data in index("1").items():
-            self.assertEqual((suite / f"by-hash/SHA256/{hashlib.sha256(data).hexdigest()}").read_bytes(), data)
             self.assertEqual((suite / f"by-hash/SHA512/{hashlib.sha512(data).hexdigest()}").read_bytes(), data)
-        self.assertFalse((suite / "by-hash/MD5Sum").exists())
+        # apt never asks for a weaker hash while SHA512 is listed
+        for weaker in ("SHA256", "SHA1", "MD5Sum"):
+            self.assertFalse((suite / f"by-hash/{weaker}").exists())
         manifest = json.loads((suite / bh.MANIFEST).read_text())
         self.assertEqual(len(manifest["generations"]), 1)
         self.assertEqual(manifest["generations"][0]["Packages"]["size"], len(index("1")["Packages"]))
 
-    def test_only_the_hash_types_the_release_lists(self):
+    def test_sha256_when_the_release_lists_no_sha512(self):
         root = self.build("1", kinds=("MD5Sum", "SHA1", "SHA256"))
         with contextlib.redirect_stdout(self.out):
             bh.make(root, ["bookworm"], 3)
@@ -181,15 +181,15 @@ class Generations(Base):
         self.assertIn("not on the live site as its Release says", self.out.getvalue())
         manifest = json.loads((self.site.files["bookworm/" + bh.MANIFEST]))
         self.assertEqual(len(manifest["generations"]), 1)  # version 1 was not carried whole
-        self.assertTrue((root / "bookworm/by-hash/SHA256" / hashlib.sha256(files["Packages"]).hexdigest()).exists())
+        self.assertTrue((root / "bookworm/by-hash/SHA512" / hashlib.sha512(files["Packages"]).hexdigest()).exists())
 
     def test_carry_asks_for_the_hash_name_first(self):
         self.publish("1")
         self.site.asked.clear()
         self.publish("2")
         asked = [u.removeprefix(SITE + "/") for u in self.site.asked]
-        p1 = hashlib.sha256(index("1")["Packages"]).hexdigest()
-        self.assertIn(f"bookworm/by-hash/SHA256/{p1}", asked)
+        p1 = hashlib.sha512(index("1")["Packages"]).hexdigest()
+        self.assertIn(f"bookworm/by-hash/SHA512/{p1}", asked)
         self.assertNotIn("bookworm/Packages", asked)
 
     def test_an_unreadable_live_manifest_carries_only_the_live_release(self):
@@ -209,7 +209,7 @@ class Measure(Base):
     def test_counts_each_copy_times_the_generations(self):
         self.publish("1")
         files = index("1")
-        one = 2 * (len(files["Packages"]) + len(files["Packages.gz"]))  # SHA256 + SHA512
+        one = len(files["Packages"]) + len(files["Packages.gz"])  # one copy each, under SHA512
         self.assertEqual(bh.measure(SITE, ["bookworm"], 3), 3 * one)
         self.assertEqual(bh.measure(SITE, ["sid"], 3), 0)
 

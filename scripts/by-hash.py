@@ -11,10 +11,10 @@ The cure is the one Debian's own archive uses. Release says
 "Acquire-By-Hash: yes" (written by the index step), and every index file it
 lists is also published as <suite>/by-hash/<hash type>/<digest>. apt then
 fetches each index under the digest its Release promised: a name that can only
-ever hold those bytes, so no cache can hand it the wrong ones. apt asks for the
-strongest hash type the Release lists, and falls back to the plain name if that
-copy is missing, so copies are written for SHA256 and SHA512 (whichever the
-Release lists; MD5Sum and SHA1 are never chosen while one of those is there).
+ever hold those bytes, so no cache can hand it the wrong ones. apt asks only
+for the strongest hash type the Release lists (SHA512 if it is there, else
+SHA256), and falls back to the plain name if that copy is missing, so one copy
+is written per index file, under that type.
 This works for flat repositories ("deb URL/<suite> ./"): apt asks for
 <suite>/./by-hash/SHA512/<digest>.
 
@@ -92,10 +92,15 @@ def generation(release: str) -> dict:
     return files
 
 
+def strongest(entry: dict) -> str:
+    """The hash type apt asks for by hash: the strongest the Release lists for this file."""
+    return next(kind for kind in KINDS if kind in entry)
+
+
 def copies(files: dict) -> list[tuple[str, str]]:
     """[(relative by-hash path, SHA256 of the content)] for every copy a generation needs."""
-    return [(f"by-hash/{kind}/{entry[kind]}", entry["SHA256"])
-            for entry in files.values() for kind in KINDS if kind in entry]
+    return [(f"by-hash/{strongest(entry)}/{entry[strongest(entry)]}", entry["SHA256"])
+            for entry in files.values()]
 
 
 def fetch(url: str) -> bytes | None:
@@ -117,7 +122,7 @@ def write_copies(suite_dir: pathlib.Path, files: dict, data_of) -> int:
     """Write a generation's copies; data_of(name, entry) gives the bytes or None. Returns bytes written."""
     written = 0
     for name, entry in sorted(files.items()):
-        targets = [kind for kind in KINDS if kind in entry]
+        targets = [strongest(entry)]
         if all((suite_dir / "by-hash" / kind / entry[kind]).exists() for kind in targets):
             continue
         data = data_of(name, entry)
@@ -167,7 +172,8 @@ def carry(site: str, apt_root: pathlib.Path, suites: list[str], generations: int
             def data_of(name, entry):
                 # By hash first: that is what is guaranteed to hold these bytes.
                 # The plain name only for a site published before by-hash existed.
-                for path in (f"by-hash/SHA256/{entry['SHA256']}", name):
+                kind = strongest(entry)
+                for path in (f"by-hash/{kind}/{entry[kind]}", name):
                     data = fetch(f"{site}/{suite}/{path}")
                     if data is not None and len(data) == entry["size"] and \
                             hashlib.sha256(data).hexdigest() == entry["SHA256"]:
@@ -215,7 +221,7 @@ def measure(site: str, suites: list[str], generations: int) -> int:
         gens = live_generations(site, suite)
         if not gens:
             continue
-        one = sum(entry["size"] * sum(kind in entry for kind in KINDS) for entry in gens[0].values())
+        one = sum(entry["size"] for entry in gens[0].values())
         total += one * generations
     return total
 

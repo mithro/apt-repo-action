@@ -1399,9 +1399,11 @@ jobs:
           set -eu
           for suite in bookworm trixie; do
             grep -q '^Acquire-By-Hash: yes$' "apt-repo/$suite/Release"
+            # One copy per index file, under the strongest hash its Release lists.
+            if grep -q '^SHA512:$' "apt-repo/$suite/Release"; then kind=SHA512; else kind=SHA256; fi
             n=0
-            for f in "apt-repo/$suite"/by-hash/SHA256/*; do
-              [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$(basename "$f")" ] || { echo "::error::$f"; exit 1; }
+            for f in "apt-repo/$suite/by-hash/$kind"/*; do
+              [ "$(${kind,,}sum "$f" | cut -d' ' -f1)" = "$(basename "$f")" ] || { echo "::error::$f"; exit 1; }
               n=$((n + 1))
             done
             [ "$n" -ge 2 ] || { echo "::error::$suite has $n by-hash copies"; exit 1; }

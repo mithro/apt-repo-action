@@ -23,9 +23,11 @@ FILES = {"Packages": PACKAGES, "Packages.gz": gzip.compress(PACKAGES, mtime=0)}
 
 
 def release(by_hash):
-    lines = ["Origin: r", "Codename: bookworm"] + (["Acquire-By-Hash: yes"] if by_hash else []) + ["SHA256:"]
-    lines += [f" {hashlib.sha256(d).hexdigest()} {len(d)} {n}" for n, d in sorted(FILES.items())]
-    lines.append(f" {hashlib.sha256(b'x').hexdigest()} 236 Release")
+    lines = ["Origin: r", "Codename: bookworm"] + (["Acquire-By-Hash: yes"] if by_hash else [])
+    for kind, algo in (("SHA256", hashlib.sha256), ("SHA512", hashlib.sha512)):
+        lines.append(f"{kind}:")
+        lines += [f" {algo(d).hexdigest()} {len(d)} {n}" for n, d in sorted(FILES.items())]
+        lines.append(f" {algo(b'x').hexdigest()} 236 Release")
     return "\n".join(lines) + "\n"
 
 
@@ -39,7 +41,7 @@ def site(by_hash=True, stale=False):
     for name, data in FILES.items():
         files[f"bookworm/{name}"] = b"old" if stale and name == "Packages.gz" else data
         if by_hash:
-            files[f"bookworm/by-hash/SHA256/{hashlib.sha256(data).hexdigest()}"] = data
+            files[f"bookworm/by-hash/SHA512/{hashlib.sha512(data).hexdigest()}"] = data
     return files
 
 
@@ -92,12 +94,12 @@ class Check(unittest.TestCase):
 
     def test_by_hash_copies_are_checked_when_the_release_asks_for_them(self):
         broken = site()
-        digest = hashlib.sha256(FILES["Packages.gz"]).hexdigest()
-        del broken[f"bookworm/by-hash/SHA256/{digest}"]
+        digest = hashlib.sha512(FILES["Packages.gz"]).hexdigest()
+        del broken[f"bookworm/by-hash/SHA512/{digest}"]
         self.use(broken)
         rc, out = self.run_check("--timeout", "0")
         self.assertEqual(rc, 1)
-        self.assertIn(f"by-hash/SHA256/{digest}: missing", out)
+        self.assertIn(f"by-hash/SHA512/{digest}: missing", out)
 
     def test_without_by_hash_only_the_plain_names_are_checked(self):
         self.use(site(by_hash=False))

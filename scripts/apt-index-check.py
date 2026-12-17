@@ -8,8 +8,8 @@ progress?" (fpgas-online/apt#29). Run this before anything that runs apt
 against the repository (a root build, a converge): it fetches each suite's
 InRelease (or Release), then every index file it names, and compares size and
 SHA256. A repository that says Acquire-By-Hash is checked the way apt reads it,
-under by-hash/SHA256/<digest>, and also under the plain name, since an older
-apt or a proxy may ask for that.
+under by-hash/<strongest hash listed>/<digest>, and also under the plain name,
+since an older apt or a proxy may ask for that.
 
 It retries until every suite matches or --timeout passes (default 600 s, Pages'
 max-age), then exits 0 (consistent) or 1 (still not, with what differed).
@@ -56,12 +56,13 @@ def release_text(base: str, suite: str) -> str | None:
     return plain.decode() if plain is not None else None
 
 
-def sha256_entries(release: str) -> dict[str, tuple[str, int]]:
+def entries(release: str, kind: str) -> dict[str, tuple[str, int]]:
+    """{file: (digest, size)} from one hash section of a Release ("SHA256:", "SHA512:")."""
     out: dict[str, tuple[str, int]] = {}
     in_section = False
     for line in release.splitlines():
         if not line.startswith(" "):
-            in_section = line.startswith("SHA256:")
+            in_section = line == f"{kind}:"
             continue
         if in_section:
             digest, size, name = line.split()
@@ -75,13 +76,17 @@ def problems(base: str, suite: str) -> list[str]:
     release = release_text(base, suite)
     if release is None:
         return [f"{suite}: no InRelease or Release"]
-    entries = sha256_entries(release)
-    if not entries:
+    sha256 = entries(release, "SHA256")
+    if not sha256:
         return [f"{suite}: its Release lists no SHA256 index files"]
+    # apt asks by hash only for the strongest type listed.
+    sha512 = entries(release, "SHA512")
     by_hash = re.search(r"^Acquire-By-Hash: yes$", release, re.M) is not None
     found = []
-    for name, (digest, size) in sorted(entries.items()):
-        paths = [name] + ([f"by-hash/SHA256/{digest}"] if by_hash else [])
+    for name, (digest, size) in sorted(sha256.items()):
+        paths = [name]
+        if by_hash:
+            paths.append(f"by-hash/SHA512/{sha512[name][0]}" if name in sha512 else f"by-hash/SHA256/{digest}")
         for path in paths:
             data = fetch(f"{base}/{suite}/{path}")
             if data is None:
