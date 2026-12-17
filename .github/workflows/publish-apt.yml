@@ -64,6 +64,14 @@ on:
         required: false
         default: ""
         type: string
+      by-hash-generations:
+        description: >-
+          How many generations of each suite's index files stay reachable by
+          hash (the new one included), so a reader holding an earlier Release
+          from a cache still finds its index. See scripts/by-hash.py.
+        required: false
+        type: number
+        default: 3
       size-limit-mb:
         description: >-
           Earlier package versions are kept from the live site, oldest dropped
@@ -190,11 +198,16 @@ jobs:
           SUITES: ${{ inputs.suites }}
           LIMIT_MB: ${{ inputs.size-limit-mb }}
           LEGACY_PATHS: ${{ inputs.legacy-paths }}
+          GENERATIONS: ${{ inputs.by-hash-generations }}
         run: |
           set -eu
           # Leave room for what later steps add: the index files and pages
-          # (generously 20 MB) and any legacy-paths copy.
+          # (generously 20 MB), the index files' by-hash copies, and any
+          # legacy-paths copy.
           reserve=20000000
+          byhash=$(python3 .apt-repo-action/scripts/by-hash.py measure \
+            --site "$SITE" --suites "$SUITES" --generations "$GENERATIONS")
+          reserve=$((reserve + byhash))
           if [ -n "$LEGACY_PATHS" ]; then
             # shellcheck disable=SC2086 # word splitting is the point
             legacy=$(python3 .apt-repo-action/scripts/carry-over.py --measure \
@@ -215,6 +228,7 @@ jobs:
           description: ${{ inputs.description }}
           keyring-name: ${{ inputs.keyring-name }}
           site-url: ${{ steps.pages.outputs.base_url }}
+          by-hash-generations: ${{ inputs.by-hash-generations }}
           intro-html: ${{ steps.intro.outputs.path }}
           gpg-private-key: ${{ secrets.gpg-private-key }}
 
