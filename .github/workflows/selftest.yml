@@ -1394,6 +1394,22 @@ jobs:
           # The all-only suites above still say all.
           grep -q '^Architectures: all$' apt-repo/trixie/Release
 
+      - name: Each index file is served by its hash, and the manifest names it
+        run: |
+          set -eu
+          for suite in bookworm trixie; do
+            grep -q '^Acquire-By-Hash: yes$' "apt-repo/$suite/Release"
+            n=0
+            for f in "apt-repo/$suite"/by-hash/SHA256/*; do
+              [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$(basename "$f")" ] || { echo "::error::$f"; exit 1; }
+              n=$((n + 1))
+            done
+            [ "$n" -ge 2 ] || { echo "::error::$suite has $n by-hash copies"; exit 1; }
+            python3 -c "import json,sys; g=json.load(open(sys.argv[1]))['generations']; assert g and 'Packages.gz' in g[0], g" \
+              "apt-repo/$suite/by-hash/generations.json"
+            [ ! -e "apt-repo/$suite/.by-hash-carried.json" ] || { echo "::error::work file left in $suite"; exit 1; }
+          done
+
       - name: carry-over.py copies a live repository byte for byte
         run: |
           set -eu
@@ -1499,3 +1515,22 @@ jobs:
           docker run --rm \
             -v "$PWD/apt-repo:/repo:ro" -v "$PWD/tests:/tests:ro" \
             "$IMAGE" bash /tests/apt-client-check.sh /repo "$SUITE" apt-repo-action
+
+  # A CDN serves each file of a Pages site from its own cache for 10 minutes,
+  # so after a deploy a reader can get a new Release with an old Packages.gz,
+  # or the other way round (fpgas-online/apt#29). With by-hash (scripts/by-hash.py)
+  # apt reads each index under the hash its Release promised. This serves those
+  # mixes to a real apt, and a control without by-hash that must fail.
+  by-hash-apt:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:bookworm", "debian:trixie", "ubuntu:jammy", "ubuntu:noble"]
+    name: by-hash-apt (${{ matrix.image }})
+    steps:
+      - uses: actions/checkout@v5
+      - name: Mixed old and new files after a deploy, with a real apt
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: docker run --rm -v "$PWD:/src:ro" "$IMAGE" bash /src/tests/by-hash-apt-check.sh
